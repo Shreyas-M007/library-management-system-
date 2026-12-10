@@ -78,10 +78,16 @@ def inject_styles() -> None:
         }
 
         .lms-login-header {
+            text-align: center;
             padding-bottom: 0.9rem;
             margin-top: 1.5rem;
             margin-bottom: 1.15rem;
             border-bottom: 1px solid var(--border-card);
+        }
+
+        .lms-login-header .lms-title {
+            font-size: clamp(1.25rem, 1rem + 0.7vw, 1.65rem);
+            text-align: center;
         }
 
         .lms-header-identity {
