@@ -27,7 +27,7 @@ streamlit run streamlit_app.py
 # Start CLI application
 python3 cli_app.py
 
-# Start desktop GUI
+# Start desktop GUI (requires: pip install -r requirements-desktop.txt)
 python3 main.py
 ```
 

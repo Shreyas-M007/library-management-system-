@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import logging
 import os
+from pathlib import Path
 import sqlite3
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -21,7 +22,7 @@ from models import (
     hash_secret,
 )
 
-DATABASE_NAME = "library.db"
+DATABASE_NAME = str(Path(__file__).resolve().parent / "library.db")
 logger = logging.getLogger(__name__)
 
 
