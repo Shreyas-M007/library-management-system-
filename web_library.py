@@ -79,16 +79,21 @@ def inject_styles() -> None:
 
         .lms-login-header {
             text-align: center;
+            max-width: 760px;
+            margin: 1.5rem auto 1.15rem auto;
             padding-bottom: 0.9rem;
-            margin-top: 1.5rem;
-            margin-bottom: 1.15rem;
             border-bottom: 1px solid var(--border-card);
         }
 
         .lms-login-header .lms-title {
-            font-size: clamp(2.1rem, 1.6rem + 1.5vw, 3.05rem);
+            font-size: clamp(1.85rem, 1.35rem + 1.5vw, 3.05rem);
             line-height: 1.08;
             text-align: center;
+        }
+
+        .lms-login-line2 {
+            display: inline-block;
+            white-space: nowrap;
         }
 
         .lms-header-identity {
@@ -668,12 +673,14 @@ def dialog_student_borrow(manager: LibraryManager, session: UserSession) -> None
 # ---- Login & Workspaces ----
 
 def render_login(manager: LibraryManager) -> None:
-    _, center, _ = st.columns([0.9, 1.7, 0.9])
+    st.markdown(
+        '<div class="lms-login-header"><h1 class="lms-title">'
+        'Library<br><span class="lms-login-line2">Management System</span>'
+        "</h1></div>",
+        unsafe_allow_html=True,
+    )
+    _, center, _ = st.columns([1.0, 1.55, 1.0])
     with center:
-        st.markdown(
-            '<div class="lms-login-header"><h1 class="lms-title">Library<br>Management<br>System</h1></div>',
-            unsafe_allow_html=True,
-        )
         render_flash()
         role = st.segmented_control("Portal", ["Librarian", "Student"], default="Librarian", width="stretch")
 
