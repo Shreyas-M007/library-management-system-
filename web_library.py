@@ -49,11 +49,12 @@ def inject_styles() -> None:
             color-scheme: light;
         }
 
-        header[data-testid="stHeader"] {
-            background: transparent;
-        }
-
+        header[data-testid="stHeader"],
+        [data-testid="stToolbar"],
+        [data-testid="stHeaderActionElements"],
+        [data-testid="stDecoration"],
         [data-testid="stDeployButton"],
+        [data-testid="stAppDeployButton"],
         [data-testid="InputInstructions"],
         #MainMenu,
         footer {
@@ -748,7 +749,7 @@ def render_librarian_portal(manager: LibraryManager, session: UserSession) -> No
             ]
         )
 
-        c_filt, c_issue, c_ret, c_bcsv, c_lcsv = st.columns([1.8, 0.85, 0.9, 0.95, 0.95], vertical_alignment="center")
+        c_filt, c_issue, c_ret, c_bcsv, c_lcsv = st.columns([1.6, 0.95, 1.0, 0.95, 0.95], vertical_alignment="center")
         loan_filter = c_filt.segmented_control("Loans", ["All Active", "Overdue Only"], default="All Active", label_visibility="collapsed")
         if c_issue.button("Issue Book", type="primary", width="stretch"):
             dialog_issue_book(manager, session)
