@@ -86,8 +86,8 @@ def inject_styles() -> None:
         }
 
         .lms-login-header .lms-title {
-            font-size: clamp(1.6rem, 1.2rem + 1.25vw, 2.5rem);
-            line-height: 1.12;
+            font-size: clamp(2.1rem, 1.6rem + 1.5vw, 3.05rem);
+            line-height: 1.08;
             text-align: center;
         }
 
@@ -671,7 +671,7 @@ def render_login(manager: LibraryManager) -> None:
     _, center, _ = st.columns([0.9, 1.7, 0.9])
     with center:
         st.markdown(
-            '<div class="lms-login-header"><h1 class="lms-title">Library<br>Management System</h1></div>',
+            '<div class="lms-login-header"><h1 class="lms-title">Library<br>Management<br>System</h1></div>',
             unsafe_allow_html=True,
         )
         render_flash()
