@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 class LibraryRepository:
     """Manages SQLite persistence with safe connections and foreign-key enforcement."""
 
+    backend_name = "SQLite"
+
     def __init__(self, db_path: str = DATABASE_NAME) -> None:
         self.db_path = db_path
         self.init_db()

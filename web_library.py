@@ -14,7 +14,7 @@ from exceptions import (
     LibraryError,
     ValidationError,
 )
-from library_manager import LibraryManager
+from library_manager import LibraryManager, _resolve_mongo_settings
 from models import Book, Member, Transaction, UserSession
 
 PAGE_SIZE = 15
@@ -757,7 +757,7 @@ def render_librarian_portal(manager: LibraryManager, session: UserSession) -> No
         render_summary_bar(
             [
                 ("Available Copies", f"{stats.available_copies} / {stats.total_copies}", f"{stats.unique_titles} titles ({avail_pct}% in stock)", False),
-                ("Registered Students", str(stats.total_members), "Active accounts", False),
+                ("Registered Students", str(stats.total_members), f"Active accounts · {manager.storage_backend}", False),
                 ("Active Loans", str(stats.active_loans), f"{stats.overdue_loans} overdue" if stats.overdue_loans else "None overdue", stats.overdue_loans > 0),
                 ("Fines Collected", f"INR {stats.total_fines_collected:.2f}", "Completed returns", False),
             ]
@@ -812,7 +812,7 @@ def render_librarian_portal(manager: LibraryManager, session: UserSession) -> No
         )
 
     elif section == "Students":
-        c_search, c_reg, c_rem = st.columns([3.8, 1.0, 0.85], vertical_alignment="center")
+        c_search, c_reg, c_rem = st.columns([3.5, 1.25, 0.85], vertical_alignment="center")
         query = c_search.text_input("Search students", placeholder="Search by name, email, or phone", key="lib_stu_search", label_visibility="collapsed")
         if c_reg.button("Register Student", type="primary", width="stretch"):
             dialog_register_student(manager)
@@ -911,11 +911,22 @@ def render_student_portal(manager: LibraryManager, session: UserSession) -> None
         )
 
 
+@st.cache_resource(show_spinner=False)
+def get_manager(mongo_uri: Optional[str], mongo_db_name: str) -> LibraryManager:
+    """Create and cache one LibraryManager instance per database configuration."""
+    return LibraryManager(mongo_uri=mongo_uri, mongo_db_name=mongo_db_name)
+
+
 def run_app() -> None:
     """Configure page, apply theme, and route to Login or Role Portal."""
     st.set_page_config(page_title="Library Management System", layout="wide")
     inject_styles()
-    manager = LibraryManager()
+    mongo_uri, mongo_db_name = _resolve_mongo_settings()
+    try:
+        manager = get_manager(mongo_uri, mongo_db_name)
+    except DatabaseError as exc:
+        st.error(f"Database connection error: {exc}")
+        return
     session: Optional[UserSession] = st.session_state.get("user_session")
 
     if session is None:

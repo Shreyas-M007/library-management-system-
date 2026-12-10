@@ -3,10 +3,13 @@
 import csv
 from datetime import date, timedelta
 import logging
+import os
 from pathlib import Path
-from typing import List, Optional
+import sys
+from typing import Any, List, Optional, Tuple
 
 from database import DATABASE_NAME, LibraryRepository
+from mongo_repository import MongoLibraryRepository
 from exceptions import (
     AuthenticationError,
     AuthorizationError,
@@ -40,6 +43,23 @@ from models import (
 logger = logging.getLogger(__name__)
 
 
+def _resolve_mongo_settings() -> Tuple[Optional[str], str]:
+    """Read MONGODB_URI and optional MONGODB_DB from env or active Streamlit secrets."""
+    uri = os.getenv("MONGODB_URI", "").strip()
+    db_name = os.getenv("MONGODB_DB", "library_management").strip() or "library_management"
+
+    if not uri and "streamlit" in sys.modules:
+        try:
+            st = sys.modules["streamlit"]
+            if hasattr(st, "runtime") and st.runtime.exists():
+                uri = str(st.secrets.get("MONGODB_URI", "")).strip()
+                db_name = str(st.secrets.get("MONGODB_DB", db_name)).strip() or db_name
+        except Exception:
+            pass
+
+    return (uri or None), db_name
+
+
 class LibraryManager:
     """Service layer handling authentication, validation, circulation, and reporting."""
 
@@ -49,8 +69,31 @@ class LibraryManager:
         loan_days: int = DEFAULT_LOAN_DAYS,
         fine_per_day: float = DEFAULT_FINE_PER_DAY,
         max_active_loans: int = MAX_ACTIVE_LOANS_PER_MEMBER,
+        mongo_uri: Optional[str] = None,
+        mongo_db_name: Optional[str] = None,
+        mongo_client: Any = None,
     ) -> None:
-        self.repo = LibraryRepository(db_path=db_path)
+        if mongo_uri is not None or mongo_client is not None:
+            self.repo: Any = MongoLibraryRepository(
+                uri=mongo_uri or "mongodb://localhost:27017",
+                db_name=mongo_db_name or "library_management",
+                seed_sqlite_path=DATABASE_NAME if db_path == DATABASE_NAME else None,
+                client=mongo_client,
+            )
+        elif db_path == DATABASE_NAME:
+            env_uri, env_db = _resolve_mongo_settings()
+            if env_uri:
+                self.repo = MongoLibraryRepository(
+                    uri=env_uri,
+                    db_name=mongo_db_name or env_db,
+                    seed_sqlite_path=DATABASE_NAME,
+                )
+            else:
+                self.repo = LibraryRepository(db_path=db_path)
+        else:
+            self.repo = LibraryRepository(db_path=db_path)
+
+        self.storage_backend: str = getattr(self.repo, "backend_name", "SQLite")
         self.loan_days = loan_days
         self.fine_per_day = fine_per_day
         self.max_active_loans = max_active_loans

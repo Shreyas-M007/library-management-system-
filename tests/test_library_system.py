@@ -5,11 +5,23 @@ from datetime import date, timedelta
 import io
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import tempfile
+from typing import Any, Dict, List, Optional
 import unittest
 from unittest.mock import patch
+
+try:
+    from pymongo import ReturnDocument
+    from pymongo.errors import DuplicateKeyError
+
+    HAS_PYMONGO = True
+except ImportError:
+    HAS_PYMONGO = False
+    ReturnDocument = None  # type: ignore[assignment]
+    DuplicateKeyError = Exception  # type: ignore[assignment,misc]
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -316,6 +328,250 @@ class LibrarySystemTestCase(unittest.TestCase):
         self.assertIn("[Validation Error] Please enter a valid email address", out)
         self.assertIn("Registered 'Aarav' (ID=1).", out)
         self.assertIn("[Duplicate Account]", out)
+
+
+def _match_mongo_filter(doc: Dict[str, Any], filt: Optional[Dict[str, Any]]) -> bool:
+    if not filt:
+        return True
+    for key, expected in filt.items():
+        if key == "$or":
+            if not any(_match_mongo_filter(doc, clause) for clause in expected):
+                return False
+            continue
+        actual = doc.get(key)
+        if isinstance(expected, re.Pattern):
+            if actual is None or not expected.search(str(actual)):
+                return False
+        elif isinstance(expected, dict):
+            if "$gt" in expected and not (actual is not None and actual > expected["$gt"]):
+                return False
+            if "$in" in expected and actual not in expected["$in"]:
+                return False
+        elif actual != expected:
+            return False
+    return True
+
+
+def _apply_mongo_update(doc: Dict[str, Any], update: Dict[str, Any]) -> None:
+    for op, fields in update.items():
+        if op == "$set":
+            for k, v in fields.items():
+                doc[k] = v
+        elif op == "$inc":
+            for k, v in fields.items():
+                doc[k] = doc.get(k, 0) + v
+        elif op == "$max":
+            for k, v in fields.items():
+                doc[k] = max(doc.get(k, v), v)
+
+
+class _FakeCursor:
+    def __init__(self, docs: List[Dict[str, Any]]) -> None:
+        self._docs = docs
+
+    def sort(self, field: str, direction: int = 1) -> "_FakeCursor":
+        self._docs.sort(key=lambda d: (d.get(field) is None, d.get(field)), reverse=(direction == -1))
+        return self
+
+    def limit(self, count: int) -> "_FakeCursor":
+        self._docs = self._docs[:count]
+        return self
+
+    def __iter__(self):
+        return iter(self._docs)
+
+
+class _FakeCollection:
+    def __init__(self) -> None:
+        self._docs: List[Dict[str, Any]] = []
+        self._unique_indexes: List[tuple] = [("_id",)]
+
+    def create_index(self, keys: List[tuple], unique: bool = False) -> None:
+        if unique:
+            spec = tuple(k for k, _ in keys)
+            if spec not in self._unique_indexes:
+                self._unique_indexes.append(spec)
+
+    def _validate_unique(self, candidate: Dict[str, Any], exclude_idx: Optional[int] = None) -> None:
+        for idx, existing in enumerate(self._docs):
+            if idx == exclude_idx:
+                continue
+            for spec in self._unique_indexes:
+                if all(k in candidate and k in existing and candidate[k] == existing[k] for k in spec):
+                    raise DuplicateKeyError(f"Duplicate value for unique index {spec}")
+
+    def insert_one(self, doc: Dict[str, Any]) -> None:
+        stored = dict(doc)
+        stored.setdefault("_id", f"oid_{len(self._docs) + 1}")
+        self._validate_unique(stored)
+        self._docs.append(stored)
+
+    def insert_many(self, docs: List[Dict[str, Any]]) -> None:
+        for doc in docs:
+            self.insert_one(doc)
+
+    def find_one(self, filt: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        for doc in self._docs:
+            if _match_mongo_filter(doc, filt):
+                return dict(doc)
+        return None
+
+    def find(self, filt: Optional[Dict[str, Any]] = None, projection: Optional[Dict[str, int]] = None) -> _FakeCursor:
+        matched: List[Dict[str, Any]] = []
+        for doc in self._docs:
+            if _match_mongo_filter(doc, filt):
+                if projection:
+                    matched.append({k: doc[k] for k in projection if projection[k] and k in doc})
+                else:
+                    matched.append(dict(doc))
+        return _FakeCursor(matched)
+
+    def find_one_and_update(
+        self,
+        filt: Dict[str, Any],
+        update: Dict[str, Any],
+        upsert: bool = False,
+        return_document: Any = None,
+    ) -> Optional[Dict[str, Any]]:
+        for idx, doc in enumerate(self._docs):
+            if _match_mongo_filter(doc, filt):
+                before = dict(doc)
+                after = dict(doc)
+                _apply_mongo_update(after, update)
+                self._validate_unique(after, exclude_idx=idx)
+                self._docs[idx] = after
+                if ReturnDocument is not None and return_document == ReturnDocument.AFTER:
+                    return dict(after)
+                return before
+
+        if not upsert:
+            return None
+        created = {k: v for k, v in filt.items() if not k.startswith("$") and not isinstance(v, dict)}
+        created.setdefault("_id", f"oid_{len(self._docs) + 1}")
+        _apply_mongo_update(created, update)
+        self._validate_unique(created)
+        self._docs.append(created)
+        if ReturnDocument is not None and return_document == ReturnDocument.AFTER:
+            return dict(created)
+        return None
+
+    def update_one(self, filt: Dict[str, Any], update: Dict[str, Any], upsert: bool = False) -> None:
+        self.find_one_and_update(filt, update, upsert=upsert)
+
+    def delete_one(self, filt: Dict[str, Any]) -> None:
+        for idx, doc in enumerate(self._docs):
+            if _match_mongo_filter(doc, filt):
+                del self._docs[idx]
+                return
+
+    def delete_many(self, filt: Dict[str, Any]) -> None:
+        self._docs = [d for d in self._docs if not _match_mongo_filter(d, filt)]
+
+    def count_documents(self, filt: Optional[Dict[str, Any]] = None) -> int:
+        return sum(1 for doc in self._docs if _match_mongo_filter(doc, filt))
+
+    def aggregate(self, pipeline: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        docs = [dict(d) for d in self._docs]
+        for stage in pipeline:
+            if "$match" in stage:
+                docs = [d for d in docs if _match_mongo_filter(d, stage["$match"])]
+            elif "$group" in stage:
+                if not docs:
+                    return []
+                grouped: Dict[str, Any] = {"_id": stage["$group"].get("_id")}
+                for out_field, expr in stage["$group"].items():
+                    if out_field == "_id" or "$sum" not in expr:
+                        continue
+                    operand = expr["$sum"]
+                    if operand == 1:
+                        grouped[out_field] = len(docs)
+                    elif isinstance(operand, str) and operand.startswith("$"):
+                        src = operand[1:]
+                        grouped[out_field] = sum(d.get(src, 0) or 0 for d in docs)
+                docs = [grouped]
+        return docs
+
+
+class _FakeDatabase:
+    def __init__(self) -> None:
+        self._collections: Dict[str, _FakeCollection] = {}
+
+    def __getattr__(self, name: str) -> _FakeCollection:
+        if name not in self._collections:
+            self._collections[name] = _FakeCollection()
+        return self._collections[name]
+
+
+class _FakeAdmin:
+    def command(self, name: str) -> Dict[str, Any]:
+        return {"ok": 1.0, "command": name}
+
+
+class _FakeMongoClient:
+    def __init__(self) -> None:
+        self.admin = _FakeAdmin()
+        self._dbs: Dict[str, _FakeDatabase] = {}
+
+    def __getitem__(self, name: str) -> _FakeDatabase:
+        if name not in self._dbs:
+            self._dbs[name] = _FakeDatabase()
+        return self._dbs[name]
+
+
+@unittest.skipUnless(HAS_PYMONGO, "pymongo is not installed in this Python interpreter")
+class MongoLibrarySystemTestCase(unittest.TestCase):
+    """Covers MongoLibraryRepository seeding, persistence, atomic stock, and indexes."""
+
+    def test_mongo_seeding_persistence_and_duplicate_checks(self) -> None:
+        client = _FakeMongoClient()
+        manager = LibraryManager(mongo_client=client, mongo_db_name="lms_seeded")
+        self.assertEqual(manager.storage_backend, "MongoDB")
+
+        stats = manager.get_stats()
+        self.assertGreaterEqual(stats.unique_titles, 100)
+        self.assertGreaterEqual(stats.total_members, 25)
+
+        created = manager.register_member("Rohan Kulkarni", "rohan.new@bmsce.ac.in", "9876500111", pin="2468")
+        self.assertGreater(created.id, 30)
+
+        reopened = LibraryManager(mongo_client=client, mongo_db_name="lms_seeded")
+        self.assertEqual(reopened.get_stats().total_members, stats.total_members + 1)
+        self.assertEqual(reopened.authenticate_student("rohan.new@bmsce.ac.in", "2468").member_id, created.id)
+        self.assertEqual(reopened.authenticate_student(str(created.id), "2468").member_id, created.id)
+
+        with self.assertRaises(DuplicateRecordError):
+            reopened.register_member("Rohan Clone", "ROHAN.NEW@bmsce.ac.in", "9876500999", pin="2468")
+
+    def test_mongo_atomic_circulation_fines_and_delete_guards(self) -> None:
+        client = _FakeMongoClient()
+        manager = LibraryManager(db_path=":memory:", mongo_client=client, mongo_db_name="lms_ops")
+        lib = manager.authenticate_librarian("admin", "admin123")
+
+        empty_stats = manager.get_stats()
+        self.assertEqual(empty_stats.unique_titles, 0)
+        self.assertEqual(empty_stats.total_fines_collected, 0.0)
+
+        book = manager.add_book("Designing Data-Intensive Applications", "Martin Kleppmann", "9781449373320", 1, "Systems", session=lib)
+        with self.assertRaises(DuplicateRecordError):
+            manager.add_book("Duplicate", "Someone", "978-1-44937-332-0", 1, session=lib)
+
+        student = manager.register_member("Meera Nair", "meera.mongo@bmsce.ac.in", "9876511223", pin="5678")
+        self.assertEqual(len(manager.search_books("Kleppmann")), 1)
+        self.assertEqual(len(manager.search_members("meera.mongo")), 1)
+
+        issue_day = date(2026, 3, 1)
+        txn = manager.issue_book(book.id, student.id, issue_date=issue_day, session=lib)
+        self.assertEqual(manager.get_book(book.id).available_copies, 0)
+
+        with self.assertRaises(ActiveLoanError):
+            manager.delete_book(book.id, session=lib)
+        with self.assertRaises(ActiveLoanError):
+            manager.delete_member(student.id, session=lib)
+
+        returned = manager.return_book(txn.id, return_date=issue_day + timedelta(days=17), session=lib)
+        self.assertEqual(returned.fine_amount, 15.0)
+        self.assertEqual(manager.get_book(book.id).available_copies, 1)
+        self.assertEqual(manager.get_stats().total_fines_collected, 15.0)
 
 
 if __name__ == "__main__":

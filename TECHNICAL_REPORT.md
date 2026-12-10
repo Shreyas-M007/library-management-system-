@@ -17,7 +17,7 @@
 Manual library registers fail to track real-time copy availability, enforce borrowing quotas, separate student access from staff administration, or compute overdue fines accurately. Mistakes such as negative stock, unreturned-book deletions, and duplicate ISBNs corrupt inventory records.
 
 ### 1.2 Project Objectives
-1. Build a modular, SQLite-backed **Library Management System** in Python with clear separation between data models, persistence, business rules, and user interfaces.
+1. Build a modular **Library Management System** in Python supporting **MongoDB (NoSQL)** via `pymongo` with automatic local **SQLite** (`library.db`) fallback and clear separation between data models, persistence, business rules, and user interfaces.
 2. Enforce **role-based access** separating **Librarian** administration from **Student** self-service.
 3. Validate all inputs, protect credentials with SHA-256 hashing, enforce foreign-key integrity, and handle errors through custom exceptions.
 4. Provide a realistic catalog database (`120` titles, `507` copies, `30` students, `30` historical/active loans) and verify correctness with automated `unittest` cases.
@@ -93,7 +93,8 @@ flowchart TD
 | [exceptions.py](exceptions.py) | Custom error hierarchy (`LibraryError` subclasses) | Class inheritance, explicit exception types |
 | [models.py](models.py) | Data models, validation, hashing | `@dataclass`, `@property`, `hashlib.sha256`, `re`, `datetime` |
 | [database.py](database.py) | SQLite repository (`LibraryRepository`) | `@contextmanager`, `PRAGMA foreign_keys = ON`, schema migration, parameterized SQL |
-| [library_manager.py](library_manager.py) | Business logic & RBAC (`LibraryManager`) | Role guards, quota checks, fine computation, `csv` exports |
+| [mongo_repository.py](mongo_repository.py) | MongoDB repository (`MongoLibraryRepository`) | `pymongo`, unique indexes, atomic `$inc` updates, aggregation pipelines, SQLite initial seed |
+| [library_manager.py](library_manager.py) | Business logic & RBAC (`LibraryManager`) | Automatic MongoDB/SQLite selection, role guards, quota checks, fine computation, `csv` exports |
 | [web_library.py](web_library.py) & [streamlit_app.py](streamlit_app.py) | Streamlit web application ([.streamlit/config.toml](.streamlit/config.toml)) | Session state, `@st.dialog` modals, semantic responsive HTML tables, pagination, CSV downloads |
 | [cli_app.py](cli_app.py) | Console interface (`LibraryCLI`) | Menu dispatch dicts, ASCII tables, signal/EOF handling |
 | [main.py](main.py) | CustomTkinter desktop GUI | Frame switching, shared grid helper `_populate_grid` |
@@ -163,7 +164,7 @@ Transaction ID: 99
 
 ## 6. Testing Procedures and Test Results
 
-All `py_compile` checks and `17` `unittest` cases pass on both **Python 3.9.6** and **Python 3.14.7**.
+All `py_compile` checks and `19` `unittest` cases (`TC-01` to `TC-19`) pass in the project virtual environment (`17` SQLite/CLI tests pass and `2` MongoDB tests skip cleanly when run on a minimal stdlib interpreter without `pymongo`).
 
 | ID | Test Case (`tests/test_library_system.py`) | Expected Outcome | Status |
 | :--- | :--- | :--- | :--- |
@@ -184,6 +185,8 @@ All `py_compile` checks and `17` `unittest` cases pass on both **Python 3.9.6** 
 | TC-15 | `test_production_database_integrity` | `library.db` has `>= 100` books, `>= 25` students, consistent available counts | **PASS** |
 | TC-16 | `test_cli_librarian_and_student_portals` | Interactive CLI handles invalid options, Librarian CRUD, Student borrow/return, and exit | **PASS** |
 | TC-17 | `test_cli_registration_exception_recovery` | Interactive CLI handles mismatched PIN, bad email, duplicate account, and recovers cleanly | **PASS** |
+| TC-18 | `test_mongo_seeding_persistence_and_duplicate_checks` | Seeds initial SQLite catalog/members into MongoDB, advances counters, persists across reopens, and rejects duplicate emails | **PASS** |
+| TC-19 | `test_mongo_atomic_circulation_fines_and_delete_guards` | Verifies atomic MongoDB stock `$inc` issue/return, fine calculation (`INR 15.00`), and active-loan delete guards | **PASS** |
 
 ---
 
@@ -202,11 +205,11 @@ All `py_compile` checks and `17` `unittest` cases pass on both **Python 3.9.6** 
 
 ## 8. Teamwork and Presentation Plan
 
-- **Team Split:** (1) Persistence & DB Schema (`database.py`, `library.db`); (2) Validation, Security & Business Logic (`exceptions.py`, `models.py`, `library_manager.py`); (3) Web, CLI & Desktop UIs (`web_library.py`, `cli_app.py`, `main.py`); (4) Testing & Documentation (`tests/test_library_system.py`, `TECHNICAL_REPORT.md`).
+- **Team Split:** (1) Persistence & DB Schema (`database.py`, `mongo_repository.py`, `library.db`); (2) Validation, Security & Business Logic (`exceptions.py`, `models.py`, `library_manager.py`); (3) Web, CLI & Desktop UIs (`web_library.py`, `cli_app.py`, `main.py`); (4) Testing & Documentation (`tests/test_library_system.py`, `TECHNICAL_REPORT.md`).
 - **Live Presentation Flow:** Run `unittest` -> open `web_library.py` -> inspect Librarian dashboard (`120` titles, `30` students, overdue & fines) -> search/add book -> sign out -> log in as Student -> self-borrow and return book.
 
 ---
 
 ## 9. Conclusion and Future Enhancements
 
-The project delivers a clean, production-structured Library Management System with strict Librarian/Student role isolation, SQLite persistence over a `120`-book catalog, thorough validation and error handling, and `17/17` passing automated tests. Future enhancements include barcode ISBN scanning, email due-date alerts, waitlist reservations, and PostgreSQL multi-branch hosting.
+The project delivers a clean, production-structured Library Management System with strict Librarian/Student role isolation, MongoDB (NoSQL) cloud persistence with automatic SQLite fallback over a `120`-book catalog, thorough validation and error handling, and `19/19` passing automated tests. Future enhancements include barcode ISBN scanning, email due-date alerts, waitlist reservations, and multi-branch replication.
