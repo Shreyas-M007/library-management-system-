@@ -86,7 +86,7 @@ def inject_styles() -> None:
         }
 
         .lms-login-header .lms-title {
-            font-size: clamp(1.25rem, 1rem + 0.7vw, 1.65rem);
+            font-size: clamp(1.5rem, 1.2rem + 1vw, 2.05rem);
             text-align: center;
         }
 
