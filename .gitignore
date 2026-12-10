@@ -1,11 +1,18 @@
-# Ignore Python cache files
+# Environments
+venv/
+env/
+.env
+
+# Python Cache
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
-# Ignore Mac system files
+# Runtime Logs & Exports
+*.db
+!library.db
+*.log
+exports/
+
+# OS Files
 .DS_Store
-
-# Ignore our local text file databases so we don't accidentally 
-# overwrite a live public database with our test data!
-books.txt
-borrowed_books.txt
